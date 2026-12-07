@@ -24,7 +24,7 @@ import {
   ElectoralViewTab,
   KmlFeature,
 } from '../types';
-import { ELECTION_YEARS, getPartyMetadata } from '../utils/electoralParser';
+import { ELECTION_YEARS, getDatasetTotalCasillas, getPartyMetadata } from '../utils/electoralParser';
 
 interface ElectoralPanelProps {
   electoralStore: ElectoralStore;
@@ -321,9 +321,9 @@ export const ElectoralPanel: React.FC<ElectoralPanelProps> = ({
                       </span>
                     </div>
                     <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-2">
-                      <span className="text-[9px] text-slate-400 uppercase block">Secciones</span>
+                      <span className="text-[9px] text-slate-400 uppercase block">Casillas</span>
                       <span className="text-xs font-extrabold font-mono text-white">
-                        {activeDataset.totals.sectionsCount}
+                        {getDatasetTotalCasillas(activeDataset).toLocaleString('es-MX')}
                       </span>
                     </div>
                     <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-2">
@@ -423,7 +423,7 @@ export const ElectoralPanel: React.FC<ElectoralPanelProps> = ({
                         {dataset ? (
                           <span className="text-[10px] font-mono text-slate-400">
                             {dataset.totals.totalVotes.toLocaleString('es-MX')} votos ·{' '}
-                            {dataset.totals.sectionsCount} secc.
+                            {getDatasetTotalCasillas(dataset).toLocaleString('es-MX')} casillas
                           </span>
                         ) : (
                           <span className="text-[10px] text-slate-500">Sin datos</span>

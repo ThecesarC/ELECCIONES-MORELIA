@@ -26,6 +26,7 @@ import {
   ExcelColumnMapping,
   InspectedExcelWorkbook,
   buildElectoralDatasetFromRows,
+  getDatasetTotalCasillas,
   getPartyMetadata,
   inspectExcelBuffer,
   stripPartyOrCoalitionPrefix,
@@ -254,9 +255,9 @@ export const ElectoralImportModal: React.FC<ElectoralImportModalProps> = ({
                   {ds ? (
                     <div className="space-y-1.5 text-[11px] bg-slate-950/70 rounded-lg p-2.5 border border-slate-800/80">
                       <div className="flex justify-between">
-                        <span className="text-slate-400">Secciones:</span>
+                        <span className="text-slate-400">Casillas:</span>
                         <span className="font-mono font-bold text-slate-200">
-                          {ds.totals.sectionsCount}
+                          {getDatasetTotalCasillas(ds).toLocaleString('es-MX')}
                         </span>
                       </div>
                       <div className="flex justify-between">

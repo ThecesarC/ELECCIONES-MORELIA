@@ -257,6 +257,7 @@ export async function getKmlFromFirestore(): Promise<FirestoreKmlResult | null> 
 
 /**
  * Persists a single election year dataset (2018, 2021, or 2024) for Distrito 17 in Firestore.
+ * Automatically chunks payloads >= 750KB so statewide/large Excel files never hit Firestore's 1MB document limit.
  */
 export async function saveElectoralYearToFirestore(
   year: ElectionYear,
@@ -267,21 +268,98 @@ export async function saveElectoralYearToFirestore(
   const path = `kml_data/electoral_d17_${year}`;
   const ts = customTimestamp || Date.now();
   try {
+    let prevNumChunks = 0;
+    try {
+      const prevSnap = await getDoc(doc(db, "kml_data", `electoral_d17_${year}`));
+      if (prevSnap.exists()) {
+        const prev = prevSnap.data();
+        if (prev?.isChunked) {
+          prevNumChunks = Number(prev.numChunks || 0);
+        }
+      }
+    } catch (e) {}
+
     const payloadStr = JSON.stringify(dataset);
-    await setDoc(doc(db, "kml_data", `electoral_d17_${year}`), {
-      year,
-      payloadJson: payloadStr,
-      updatedAt: new Date(ts).toISOString(),
-      updatedAtMs: ts,
-      updatedBy: userEmail,
-    });
+    const chunkSize = 750000;
+
+    if (payloadStr.length < chunkSize) {
+      await setDoc(doc(db, "kml_data", `electoral_d17_${year}`), {
+        year,
+        isChunked: false,
+        numChunks: 0,
+        payloadJson: payloadStr,
+        updatedAt: new Date(ts).toISOString(),
+        updatedAtMs: ts,
+        updatedBy: userEmail,
+      });
+
+      if (prevNumChunks > 0) {
+        const dels: Promise<void>[] = [];
+        for (let i = 0; i < prevNumChunks; i++) {
+          dels.push(deleteDoc(doc(db, "kml_data", `electoral_d17_${year}_chunk_${i}`)));
+        }
+        await Promise.all(dels).catch(() => {});
+      }
+    } else {
+      const chunks: string[] = [];
+      for (let i = 0; i < payloadStr.length; i += chunkSize) {
+        chunks.push(payloadStr.substring(i, i + chunkSize));
+      }
+      const numChunks = chunks.length;
+
+      await Promise.all(
+        chunks.map((text, i) =>
+          setDoc(doc(db, "kml_data", `electoral_d17_${year}_chunk_${i}`), {
+            year,
+            chunkIndex: i,
+            text,
+          })
+        )
+      );
+
+      await setDoc(doc(db, "kml_data", `electoral_d17_${year}`), {
+        year,
+        isChunked: true,
+        numChunks,
+        payloadJson: null,
+        updatedAt: new Date(ts).toISOString(),
+        updatedAtMs: ts,
+        updatedBy: userEmail,
+      });
+
+      if (prevNumChunks > numChunks) {
+        const dels: Promise<void>[] = [];
+        for (let i = numChunks; i < prevNumChunks; i++) {
+          dels.push(deleteDoc(doc(db, "kml_data", `electoral_d17_${year}_chunk_${i}`)));
+        }
+        await Promise.all(dels).catch(() => {});
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 /**
- * Loads all stored election year datasets (2018, 2021, 2024) from Firestore.
+ * Deletes a single election year dataset (and its chunks) from Firestore.
+ */
+export async function deleteElectoralYearFromFirestore(year: ElectionYear): Promise<void> {
+  const path = `kml_data/electoral_d17_${year}`;
+  try {
+    const snap = await getDoc(doc(db, "kml_data", `electoral_d17_${year}`));
+    const numChunks = snap.exists() && snap.data()?.isChunked ? Number(snap.data()?.numChunks || 0) : 0;
+    const dels: Promise<void>[] = [deleteDoc(doc(db, "kml_data", `electoral_d17_${year}`))];
+    for (let i = 0; i < numChunks; i++) {
+      dels.push(deleteDoc(doc(db, "kml_data", `electoral_d17_${year}_chunk_${i}`)));
+    }
+    await Promise.all(dels);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Loads all stored election year datasets (2018, 2021, 2024) from Firestore, reconstructing chunked payloads if needed.
  */
 export async function getElectoralFromFirestore(): Promise<{ store: ElectoralStore; updatedAtMs: number }> {
   const years: ElectionYear[] = ['2018', '2021', '2024'];
@@ -293,21 +371,40 @@ export async function getElectoralFromFirestore(): Promise<{ store: ElectoralSto
       years.map((y) => getDoc(doc(db, "kml_data", `electoral_d17_${y}`)))
     );
 
-    snaps.forEach((snap, idx) => {
-      const y = years[idx];
-      if (snap.exists()) {
+    await Promise.all(
+      snaps.map(async (snap, idx) => {
+        const y = years[idx];
+        if (!snap.exists()) return;
         const data = snap.data();
-        if (data?.payloadJson) {
+        const ms = Number(data?.updatedAtMs || 0);
+        if (ms > maxUpdatedAtMs) maxUpdatedAtMs = ms;
+
+        let jsonStr: string | null = data?.payloadJson || null;
+        if (!jsonStr && data?.isChunked && Number(data?.numChunks || 0) > 0) {
+          const count = Number(data.numChunks);
+          const chunkSnaps = await Promise.all(
+            Array.from({ length: count }, (_, i) =>
+              getDoc(doc(db, "kml_data", `electoral_d17_${y}_chunk_${i}`))
+            )
+          );
+          let combined = '';
+          chunkSnaps.forEach((cs) => {
+            if (cs.exists()) {
+              combined += cs.data()?.text || '';
+            }
+          });
+          jsonStr = combined || null;
+        }
+
+        if (jsonStr) {
           try {
-            store[y] = JSON.parse(data.payloadJson) as ElectoralYearDataset;
-            const ms = Number(data.updatedAtMs || 0);
-            if (ms > maxUpdatedAtMs) maxUpdatedAtMs = ms;
+            store[y] = JSON.parse(jsonStr) as ElectoralYearDataset;
           } catch (e) {
             console.warn(`Could not parse electoral dataset ${y} from Firestore:`, e);
           }
         }
-      }
-    });
+      })
+    );
   } catch (error) {
     console.warn("Could not load electoral datasets from Firestore:", error);
   }

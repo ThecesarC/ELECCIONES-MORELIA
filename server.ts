@@ -50,7 +50,7 @@ async function startServer() {
         store,
         updatedAt: updatedAt || Date.now(),
       };
-      fs.writeFileSync(electoralFilePath, JSON.stringify(payload, null, 2), "utf-8");
+      fs.writeFileSync(electoralFilePath, JSON.stringify(payload), "utf-8");
       return res.json({ success: true, updatedAt: payload.updatedAt });
     } catch (error: any) {
       console.error("Error writing electoral data:", error);

@@ -67,14 +67,16 @@ import {
   saveKmlToFirestore,
   getElectoralFromFirestore,
   saveElectoralYearToFirestore,
+  deleteElectoralYearFromFirestore,
   testConnection,
 } from './lib/firebase';
 import { LayerSectionModal } from './components/LayerSectionModal';
 import { ElectoralImportModal } from './components/ElectoralImportModal';
 import { ElectoralPanel } from './components/ElectoralPanel';
-import { getPartyMetadata, normalizeSectionId } from './utils/electoralParser';
+import { ELECTION_YEARS, getPartyMetadata, normalizeSectionId } from './utils/electoralParser';
 import currentKmlText from './data/current.kml?raw';
 import districtsSeedData from './data/districts.json';
+import electoralSeedData from './data/electoral_d17.json';
 
 // Correos autorizados con privilegios de Administrador para ver y usar el panel lateral KML
 export const ADMIN_EMAILS = [
@@ -614,11 +616,19 @@ export default function App() {
   const [selectedPartyFilter, setSelectedPartyFilter] = useState<string | null>(null);
   const [electoralModalOpen, setElectoralModalOpen] = useState(false);
   const [electoralStore, setElectoralStore] = useState<ElectoralStore>(() => {
+    const seedRaw = electoralSeedData as any;
+    const seedStore: ElectoralStore =
+      seedRaw && seedRaw.store && typeof seedRaw.store === 'object'
+        ? (seedRaw.store as ElectoralStore)
+        : {};
     try {
       const saved = localStorage.getItem('electoral_d17_v1');
-      if (saved) return JSON.parse(saved) as ElectoralStore;
+      if (saved) {
+        const parsed = JSON.parse(saved) as ElectoralStore;
+        return { ...seedStore, ...parsed };
+      }
     } catch (e) {}
-    return {};
+    return seedStore;
   });
 
   // Districts & Brigades State Management
@@ -1063,6 +1073,12 @@ export default function App() {
 
     const initElectoral = async () => {
       testConnection();
+      const seedRaw = electoralSeedData as any;
+      const seedStore: ElectoralStore =
+        seedRaw && seedRaw.store && typeof seedRaw.store === 'object'
+          ? (seedRaw.store as ElectoralStore)
+          : {};
+
       let serverStore: ElectoralStore = {};
       let serverTs = 0;
       try {
@@ -1085,8 +1101,8 @@ export default function App() {
         firestoreTs = res.updatedAtMs || 0;
       } catch (e) {}
 
-      const merged: ElectoralStore = { ...serverStore, ...firestoreStore };
-      if (serverTs > firestoreTs) {
+      const merged: ElectoralStore = { ...seedStore, ...serverStore, ...firestoreStore };
+      if (serverTs > firestoreTs && Object.keys(serverStore).length > 0) {
         Object.assign(merged, serverStore);
       }
 
@@ -1132,8 +1148,11 @@ export default function App() {
         currentUser?.email || 'cesarhugo776@gmail.com',
         now
       );
-    } catch (e) {
+    } catch (e: any) {
       checkFirestoreQuotaError(e);
+      console.error('Error guardando datos electorales en Firestore:', e);
+      setErrorMsg(`Se guardó localmente, pero hubo un error al sincronizar ${year} con la nube (Firestore).`);
+      throw e;
     }
   };
 
@@ -1151,6 +1170,11 @@ export default function App() {
         body: JSON.stringify({ store: updatedStore, updatedAt: Date.now() }),
       });
     } catch (e) {}
+    try {
+      await deleteElectoralYearFromFirestore(year);
+    } catch (e) {
+      checkFirestoreQuotaError(e);
+    }
   };
 
   const distrito17Obj = useMemo(() => {
@@ -1275,16 +1299,23 @@ export default function App() {
         }
       })();
 
-      // 2. Save to Firebase Firestore with a 15-second timeout guard
+      // 2. Save to Firebase Firestore with a 25-second timeout guard (KML + Electoral years)
       const saveFirestorePromise = (async (): Promise<boolean> => {
         try {
           const timeout = new Promise<boolean>((_, reject) =>
-            setTimeout(() => reject(new Error("Firestore timeout")), 15000)
+            setTimeout(() => reject(new Error("Firestore timeout")), 25000)
           );
-          await Promise.race([
-            saveKmlToFirestore(mainKmlText, currentUser?.email || 'bunkerhrv@gmail.com', cleanDistricts, now),
-            timeout
-          ]);
+          const syncAll = async () => {
+            await saveKmlToFirestore(mainKmlText, currentUser?.email || 'bunkerhrv@gmail.com', cleanDistricts, now);
+            const loadedYears = ELECTION_YEARS.filter((y) => Boolean(electoralStore[y]));
+            for (const y of loadedYears) {
+              const ds = electoralStore[y];
+              if (ds) {
+                await saveElectoralYearToFirestore(y, ds, currentUser?.email || 'cesarhugo776@gmail.com', now);
+              }
+            }
+          };
+          await Promise.race([syncAll(), timeout]);
           return true;
         } catch (fErr: any) {
           console.warn("Firestore save failed or timed out:", fErr);

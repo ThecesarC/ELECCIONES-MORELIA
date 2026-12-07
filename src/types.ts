@@ -120,6 +120,7 @@ export interface ElectoralYearDataset {
     partyVotes: Record<string, number>;
     winnerParty: string | null;
     sectionsCount: number;
+    casillasCount?: number;
   };
 }
 

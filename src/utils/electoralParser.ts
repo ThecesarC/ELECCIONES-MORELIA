@@ -13,6 +13,17 @@ import {
 
 export const ELECTION_YEARS: ElectionYear[] = ['2018', '2021', '2024'];
 
+export function getDatasetTotalCasillas(dataset: ElectoralYearDataset | null | undefined): number {
+  if (!dataset) return 0;
+  if (typeof dataset.totals?.casillasCount === 'number' && dataset.totals.casillasCount > 0) {
+    return dataset.totals.casillasCount;
+  }
+  return Object.values(dataset.sections || {}).reduce(
+    (sum, sec) => sum + (Number(sec?.casillasCount) || 0),
+    0
+  );
+}
+
 const PARTY_COLOR_MAP: Record<string, PartyMetadata> = {
   MORENA: { id: 'MORENA', shortName: 'MORENA', color: '#8B1D3B', borderColor: '#581024' },
   PAN: { id: 'PAN', shortName: 'PAN', color: '#0055A5', borderColor: '#003870' },
@@ -519,6 +530,7 @@ export function buildElectoralDatasetFromRows(
   let globalNullVotes = 0;
   let globalNonRegisteredVotes = 0;
   let globalNominalList = 0;
+  let globalCasillasCount = 0;
 
   const electionType = options.electionType || 'Diputaciones Locales';
 
@@ -566,6 +578,7 @@ export function buildElectoralDatasetFromRows(
     globalNullVotes += acc.nullVotes;
     globalNonRegisteredVotes += acc.nonRegisteredVotes;
     globalNominalList += acc.nominalList;
+    globalCasillasCount += acc.casillasCount;
   });
 
   const sortedGlobal = Object.entries(globalPartyTotals).sort((a, b) => b[1] - a[1]);
@@ -588,6 +601,7 @@ export function buildElectoralDatasetFromRows(
       partyVotes: globalPartyTotals,
       winnerParty: globalWinner,
       sectionsCount: Object.keys(sections).length,
+      casillasCount: globalCasillasCount,
     },
   };
 }
