@@ -137,12 +137,18 @@ const SafePolygon = React.memo(function SafePolygon({
     />
   );
 });
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
-  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
-});
+try {
+  if (L?.Icon?.Default?.prototype) {
+    delete (L.Icon.Default.prototype as any)._getIconUrl;
+    L.Icon.Default.mergeOptions({
+      iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
+      iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
+      shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+    });
+  }
+} catch (e) {
+  console.warn('Leaflet icon config skipped:', e);
+}
 
 // Helper functions for Leaflet LatLng Bounds calculation
 const getFeatureBounds = (feat: KmlFeature): L.LatLngBounds | null => {
@@ -618,7 +624,10 @@ export default function App() {
   // Districts & Brigades State Management
   const [districts, setDistricts] = useState<District[]>(() => {
     purgeLegacyDistrictCache();
-    const saved = localStorage.getItem(STORAGE_KEY_DISTRICTS);
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(STORAGE_KEY_DISTRICTS);
+    } catch (e) {}
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -743,8 +752,10 @@ export default function App() {
 
   // Custom coloring options
   const [coloringMode, setColoringMode] = useState<'kml' | 'random' | 'property'>(() => {
-    const saved = localStorage.getItem('pref_coloring_mode');
-    if (saved === 'kml' || saved === 'random' || saved === 'property') return saved;
+    try {
+      const saved = localStorage.getItem('pref_coloring_mode');
+      if (saved === 'kml' || saved === 'random' || saved === 'property') return saved;
+    } catch (e) {}
     return 'kml';
   });
   const [colorByProperty, setColorByProperty] = useState<string>('');
@@ -758,8 +769,10 @@ export default function App() {
 
   // Map Base Tile (Streets by default, showing streets and colonies)
   const [mapBase, setMapBase] = useState<'streets' | 'satellite' | 'dark'>(() => {
-    const saved = localStorage.getItem('pref_map_base');
-    if (saved === 'streets' || saved === 'satellite' || saved === 'dark') return saved;
+    try {
+      const saved = localStorage.getItem('pref_map_base');
+      if (saved === 'streets' || saved === 'satellite' || saved === 'dark') return saved;
+    } catch (e) {}
     return 'streets';
   });
 
@@ -868,10 +881,13 @@ export default function App() {
       // 1. Fetch official Districts from server (/api/districts)
       try {
         const resDist = await fetch('/api/districts');
-        const dataDist = await resDist.json();
-        if (dataDist.success && Array.isArray(dataDist.districts)) {
-          serverDistrictsData = dataDist.districts;
-          serverUpdatedAt = dataDist.updatedAt || 0;
+        const contentType = resDist.headers.get('content-type') || '';
+        if (resDist.ok && contentType.includes('application/json')) {
+          const dataDist = await resDist.json();
+          if (dataDist.success && Array.isArray(dataDist.districts)) {
+            serverDistrictsData = dataDist.districts;
+            serverUpdatedAt = dataDist.updatedAt || 0;
+          }
         }
       } catch (err) {
         console.warn("Could not fetch districts from local API server:", err);
@@ -895,7 +911,10 @@ export default function App() {
       // 3. Load from localStorage fallback
       let localDistrictsData: District[] | null = null;
       let localUpdatedAt = 0;
-      const savedLocal = localStorage.getItem(STORAGE_KEY_DISTRICTS);
+      let savedLocal: string | null = null;
+      try {
+        savedLocal = localStorage.getItem(STORAGE_KEY_DISTRICTS);
+      } catch (e) {}
       if (savedLocal) {
         try {
           const parsed = JSON.parse(savedLocal);
@@ -1048,10 +1067,13 @@ export default function App() {
       let serverTs = 0;
       try {
         const res = await fetch('/api/electoral');
-        const data = await res.json();
-        if (data?.success && data.store) {
-          serverStore = data.store;
-          serverTs = data.updatedAt || 0;
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = await res.json();
+          if (data?.success && data.store) {
+            serverStore = data.store;
+            serverTs = data.updatedAt || 0;
+          }
         }
       } catch (e) {}
 
